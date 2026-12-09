@@ -1,88 +1,111 @@
-import path from "node:path";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "@paperclipai/adapter-utils";
 import {
-  asNumber, asString, asStringArray, parseObject, buildPaperclipEnv,
-  ensurePathInEnv, renderTemplate, DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
-  DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE, runChildProcess,
+  asNumber, asString, parseObject, buildPaperclipEnv, renderTemplate,
+  selectPaperclipPromptSections, selectInitialCommunicationGuidance, joinPromptSections,
+  hydrateFreshSessionHandoff, DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
+  DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE, isForbiddenConfigEnvKey,
+  isPaperclipRuntimeEnvKey, ensurePathInEnv, buildInvocationEnvForLogs,
 } from "@paperclipai/adapter-utils/server-utils";
-import { parseJCodeJsonl, isJCodeUnknownSessionError } from "./parse.js";
+import {
+  readAdapterExecutionTarget, resolveAdapterExecutionTargetCwd,
+  resolveAdapterExecutionTargetCommandForLogs, runAdapterExecutionTargetProcess,
+  ensureAdapterExecutionTargetCommandResolvable,
+} from "@paperclipai/adapter-utils/execution-target";
+import { parseJCodeJsonl } from "./parse.js";
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
+  const { runId, agent, runtime, config, context, onLog } = ctx;
   const command = asString(config.command, "jcode");
-  const workspace = parseObject(context.paperclipWorkspace);
-  const cwd = asString(workspace.cwd, asString(config.cwd, process.cwd()));
-  const promptTemplate = asString(
-    config.promptTemplate,
-    context.conversationMode === true ? DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE : DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
-  );
-  const prompt = renderTemplate(promptTemplate, {
-    agentId: agent.id, companyId: agent.companyId, runId, agent, run: { id: runId }, context,
-  });
-  const envConfig = parseObject(config.env);
-  const env: Record<string, string> = {
-    ...buildPaperclipEnv(agent, ctx.agentIdentity),
-    ...Object.fromEntries(Object.entries(envConfig).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
-    PAPERCLIP_RUN_ID: runId,
-  };
-  if (authToken && !env.PAPERCLIP_API_KEY) env.PAPERCLIP_API_KEY = authToken;
-
-  const prior = runtime.sessionParams && typeof runtime.sessionParams === "object"
-    ? runtime.sessionParams as Record<string, unknown> : {};
-  const priorSession = typeof prior.sessionId === "string" ? prior.sessionId : runtime.sessionId ?? "";
-  const priorCwd = typeof prior.cwd === "string" ? prior.cwd : "";
-  const canResume = Boolean(priorSession) && (!priorCwd || path.resolve(priorCwd) === path.resolve(cwd));
-
-  const args = ["--no-update", "--quiet", "-C", cwd];
-  const provider = asString(config.provider, "").trim();
-  const model = asString(config.model, "").trim();
-  const effort = asString(config.effort, "").trim();
-  if (provider) args.push("--provider", provider);
-  if (model) args.push("--model", model);
-  if (canResume) args.push("--resume", priorSession);
-  args.push("run");
-  if (effort) args.push("--effort", effort);
-  args.push("--ndjson", ...asStringArray(config.extraArgs), prompt);
-
-  await onMeta?.({
-    adapterType: "jcode_local",
-    command,
-    args: args.map((arg) => arg === prompt ? "<prompt>" : arg),
-    cwd,
-    env: { ...env, ...(env.PAPERCLIP_API_KEY ? { PAPERCLIP_API_KEY: "[REDACTED]" } : {}) },
-  });
-
   const target = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const result = await runChildProcess(runId, command, args, {
-    cwd,
-    env: ensurePathInEnv({ ...process.env, ...env }) as Record<string, string>,
-    timeoutSec: asNumber(config.timeoutSec, 0),
-    graceSec: asNumber(config.graceSec, 15),
-    onLog,
-    onSpawn,
-    remoteExecution: ctx.executionTransport?.remoteExecution ?? null,
-  });
+  const workspace = parseObject(context.paperclipWorkspace);
+  const cwd = resolveAdapterExecutionTargetCwd(
+    target,
+    asString(workspace.cwd, asString(config.cwd, "")),
+    process.cwd(),
+  );
 
-  const parsed = parseJCodeJsonl(result.stdout);
-  const exitCode = result.exitCode;
-  const failed = result.timedOut || (exitCode ?? 1) !== 0;
-  if (canResume && failed && !result.timedOut && isJCodeUnknownSessionError(result.stderr + "\n" + result.stdout)) {
-    return { exitCode, signal: result.signal, timedOut: false, errorMessage: "Stored JCode session is no longer available. Retry this task to start a fresh session.", clearSession: true };
+  const env: Record<string, string> = { ...buildPaperclipEnv(agent, ctx.agentIdentity) };
+  for (const [key, value] of Object.entries(parseObject(config.env))) {
+    if (typeof value !== "string" || isForbiddenConfigEnvKey(key)) continue;
+    if (isPaperclipRuntimeEnvKey(key) && key in env) continue;
+    env[key] = value;
   }
+  if (ctx.authToken) env.PAPERCLIP_API_KEY = ctx.authToken;
+  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);
+  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, target, cwd, runtimeEnv);
+
+  // JCode's documented headless 'run' command is one-shot. Paperclip's fresh
+  // session handoff supplies prior task context; the TUI --resume option is
+  // intentionally not passed to the non-interactive run subcommand.
+  await hydrateFreshSessionHandoff(ctx, { resumedSession: false });
+  const promptTemplate = asString(
+    config.promptTemplate,
+    context.conversationMode === true ? DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE : DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
+  );
+  const { taskContextNote, wakePrompt } = selectPaperclipPromptSections(context, {
+    resumedSession: false,
+    includeCommunicationGuidance: false,
+  });
+  const prompt = joinPromptSections([
+    selectInitialCommunicationGuidance(context, { resumedSession: false }),
+    wakePrompt,
+    asString(context.paperclipSessionHandoffMarkdown, "").trim(),
+    taskContextNote,
+    renderTemplate(promptTemplate, { ...context, agent, runtime, run: { id: runId } }),
+  ]);
+  if (!prompt.trim()) {
+    return { exitCode: 1, signal: null, timedOut: false, errorMessage: "Paperclip produced an empty JCode prompt." };
+  }
+
+  // Flags and event names follow JCode's published wrapper/scripting guide.
+  const args = ["--quiet", "--no-update", "--no-selfdev", "-C", cwd];
+  const provider = asString(config.provider, "").trim();
+  const model = asString(config.model, "").trim();
+  if (provider) args.push("--provider", provider);
+  if (model) args.push("--model", model);
+  args.push("run", "--ndjson", prompt);
+
+  const timeoutSec = asNumber(config.timeoutSec, 0);
+  const graceSec = asNumber(config.graceSec, 15);
+  await ctx.onMeta?.({
+    adapterType: "jcode_local",
+    command: resolvedCommand,
+    commandArgs: args.map((arg) => arg === prompt ? "<prompt>" : arg),
+    cwd,
+    env: buildInvocationEnvForLogs(env, { runtimeEnv, includeRuntimeKeys: ["HOME"], resolvedCommand }),
+    prompt,
+    context,
+  });
+  ctx.onDispatch?.();
+  const proc = await runAdapterExecutionTargetProcess(runId, target, command, args, {
+    cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
+    onRuntimeProgress: ctx.onRuntimeProgress,
+  });
+  const parsed = parseJCodeJsonl(proc.stdout);
+  if (proc.timedOut) {
+    return {
+      exitCode: proc.exitCode, signal: proc.signal, timedOut: true,
+      errorMessage: timeoutSec > 0 ? "JCode timed out after " + timeoutSec + " seconds." : "JCode timed out.",
+    };
+  }
+  const failed = (proc.exitCode ?? 1) !== 0 || Boolean(parsed.errorMessage);
+  const stderrLine = proc.stderr.trim().split(/\r?\n/).find(Boolean);
   return {
-    exitCode,
-    signal: result.signal,
-    timedOut: result.timedOut,
-    ...(failed ? { errorMessage: result.timedOut ? "JCode execution timed out." : parsed.errorMessage ?? (result.stderr.trim() || "JCode exited unsuccessfully.") } : {}),
-    sessionId: parsed.sessionId ?? (canResume ? priorSession : null),
-    sessionParams: parsed.sessionId || canResume ? { sessionId: parsed.sessionId ?? priorSession, cwd } : null,
-    sessionDisplayId: parsed.sessionId ?? (canResume ? priorSession : null),
-    provider: provider || null,
-    model: model || null,
-    summary: parsed.summary,
-    resultJson: { events: parsed.events },
+    exitCode: proc.exitCode,
+    signal: proc.signal,
+    timedOut: false,
+    ...(failed ? { errorMessage: parsed.errorMessage ?? stderrLine ?? "JCode exited with code " + (proc.exitCode ?? -1) + "." } : {}),
+    ...(parsed.summary ? { summary: parsed.summary.slice(0, 4000) } : {}),
+    ...(parsed.usage ? { usage: parsed.usage, usageBasis: "per_run" as const } : {}),
+    provider: parsed.provider ?? (provider || null),
+    model: parsed.model ?? (model || null),
+    // Retain the session ID for traceability only; documented headless run
+    // mode does not expose a supported session-resume option.
+    sessionDisplayId: parsed.sessionId,
+    resultJson: { sessionId: parsed.sessionId, events: parsed.events },
   };
 }
