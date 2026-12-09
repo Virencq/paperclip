@@ -1,4 +1,6 @@
 import type { AdapterExecutionContext, AdapterExecutionResult } from "@paperclipai/adapter-utils";
+import os from "node:os";
+import path from "node:path";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import {
   asNumber, asString, parseObject, buildPaperclipEnv, renderTemplate,
@@ -12,6 +14,11 @@ import {
   resolveAdapterExecutionTargetCommandForLogs, runAdapterExecutionTargetProcess,
   ensureAdapterExecutionTargetCommandResolvable,
 } from "@paperclipai/adapter-utils/execution-target";
+import {
+  parseLocalProcessFilesystemScope, parseLocalProcessSandboxExtraPaths,
+  parseLocalProcessNetworkAllowlist, parseLocalProcessNetworkScope,
+  type LocalProcessSandboxOptions,
+} from "@paperclipai/adapter-utils/local-process-sandbox";
 import { parseJCodeJsonl } from "./parse.js";
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
@@ -36,6 +43,26 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   }
   if (ctx.authToken) env.PAPERCLIP_API_KEY = ctx.authToken;
   const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  const filesystemScope = parseLocalProcessFilesystemScope(config.filesystemScope);
+  const networkScope = parseLocalProcessNetworkScope(config.networkScope);
+  const jcodeHome = asString(env.JCODE_HOME, path.join(os.homedir(), ".jcode"));
+  const localProcessSandbox: LocalProcessSandboxOptions | null =
+    (filesystemScope || networkScope) && target?.kind !== "remote"
+      ? {
+          workspaceDir: cwd,
+          filesystemScope,
+          managedPaths: [{ path: jcodeHome, access: "rw" }],
+          extraPaths: parseLocalProcessSandboxExtraPaths(config.filesystemExtraPaths),
+          homeDir: filesystemScope ? path.dirname(jcodeHome) : null,
+          networkScope,
+          networkAllowlist: parseLocalProcessNetworkAllowlist(config.networkAllowlist),
+          networkTrustedUrls: [env.PAPERCLIP_API_URL].filter((value): value is string => typeof value === "string" && value.length > 0),
+          command: asString(config.filesystemSandboxCommand, "bwrap"),
+        }
+      : null;
+  if (localProcessSandbox) {
+    await onLog("stdout", "[paperclip] Applying configured JCode filesystem/network sandbox scope.\\n");
+  }
   await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);
   const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, target, cwd, runtimeEnv);
 
@@ -89,6 +116,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
       onRuntimeProgress: ctx.onRuntimeProgress,
       onProcessStopped: providerStop.beginInvocation(),
+      localProcessSandbox,
     });
   } finally {
     await providerStop.collectBeforeRestore();
