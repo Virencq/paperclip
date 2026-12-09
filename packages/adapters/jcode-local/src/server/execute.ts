@@ -5,7 +5,6 @@ import {
   ensurePathInEnv, renderTemplate, DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
   DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE, runChildProcess,
 } from "@paperclipai/adapter-utils/server-utils";
-import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
 import { parseJCodeJsonl, isJCodeUnknownSessionError } from "./parse.js";
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
@@ -64,7 +63,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     graceSec: asNumber(config.graceSec, 15),
     onLog,
     onSpawn,
-    remoteExecution: target?.kind === "remote" ? target : null,
+    remoteExecution: ctx.executionTransport?.remoteExecution ?? null,
   });
 
   const parsed = parseJCodeJsonl(result.stdout);
@@ -77,7 +76,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     exitCode,
     signal: result.signal,
     timedOut: result.timedOut,
-    ...(failed ? { errorMessage: result.timedOut ? "JCode execution timed out." : parsed.errorMessage ?? result.stderr.trim() || "JCode exited unsuccessfully." } : {}),
+    ...(failed ? { errorMessage: result.timedOut ? "JCode execution timed out." : parsed.errorMessage ?? (result.stderr.trim() || "JCode exited unsuccessfully.") } : {}),
     sessionId: parsed.sessionId ?? (canResume ? priorSession : null),
     sessionParams: parsed.sessionId || canResume ? { sessionId: parsed.sessionId ?? priorSession, cwd } : null,
     sessionDisplayId: parsed.sessionId ?? (canResume ? priorSession : null),
