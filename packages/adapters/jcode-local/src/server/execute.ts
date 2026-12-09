@@ -83,7 +83,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   });
   ctx.onDispatch?.();
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
-  let proc;
+  let proc: Awaited<ReturnType<typeof runAdapterExecutionTargetProcess>>;
   try {
     proc = await runAdapterExecutionTargetProcess(runId, target, command, args, {
       cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
