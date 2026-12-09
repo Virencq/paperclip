@@ -34,6 +34,25 @@ export async function testEnvironment(ctx: AdapterEnvironmentTestContext): Promi
       let version = "installed";
       try { version = String(JSON.parse(probe.stdout).version ?? version); } catch { /* tolerate text output */ }
       checks.push({ code: "jcode_version_ok", level: "info", message: "JCode is ready (" + version + ")." });
+      const auth = await runAdapterExecutionTargetProcess(
+        runId + "-auth", target, command, ["--quiet", "--no-update", "--no-selfdev", "auth", "status", "--json"],
+        { cwd, env, timeoutSec: asNumber(config.probeTimeoutSec, 20), graceSec: 5, onLog: async () => {} },
+      );
+      let authAvailable: boolean | null = null;
+      try {
+        const status = JSON.parse(auth.stdout) as { any_available?: unknown };
+        if (typeof status.any_available === "boolean") authAvailable = status.any_available;
+      } catch { /* keep unknown when older builds use another shape */ }
+      if (authAvailable === true) {
+        checks.push({ code: "jcode_provider_auth", level: "info", message: "At least one JCode provider is authenticated." });
+      } else {
+        checks.push({
+          code: "jcode_provider_auth_unknown",
+          level: "warn",
+          message: authAvailable === false ? "JCode is installed, but no authenticated provider was detected." : "JCode is installed, but provider authentication could not be verified.",
+          hint: "Run jcode login as the same operating-system user that runs Paperclip, then test again.",
+        });
+      }
     }
   } catch (error) {
     checks.push({
