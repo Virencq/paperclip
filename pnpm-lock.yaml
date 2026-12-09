@@ -119,6 +119,9 @@ importers:
       '@paperclipai/adapter-jcode-local':
         specifier: workspace:*
         version: link:../packages/adapters/jcode-local
+      '@paperclipai/adapter-jcode-local':
+        specifier: workspace:*
+        version: link:../packages/adapters/jcode-local
       '@paperclipai/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
@@ -1020,6 +1023,9 @@ importers:
       '@paperclipai/adapter-pi-local':
         specifier: workspace:*
         version: link:../packages/adapters/pi-local
+      '@paperclipai/adapter-jcode-local':
+        specifier: workspace:*
+        version: link:../packages/adapters/jcode-local
       '@paperclipai/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
@@ -1292,6 +1298,9 @@ importers:
       '@paperclipai/adapter-pi-local':
         specifier: workspace:*
         version: link:../packages/adapters/pi-local
+      '@paperclipai/adapter-jcode-local':
+        specifier: workspace:*
+        version: link:../packages/adapters/jcode-local
       '@paperclipai/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
