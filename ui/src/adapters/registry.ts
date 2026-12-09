@@ -1,5 +1,6 @@
 import type { UIAdapterModule } from "./types";
 import { claudeLocalUIAdapter } from "./claude-local";
+import { jcodeLocalUIAdapter } from "./jcode-local";
 import { codexLocalUIAdapter } from "./codex-local";
 import { paperclipRunnerUIAdapter } from "./paperclip-runner";
 import { cursorCloudUIAdapter } from "./cursor-cloud";
@@ -55,6 +56,7 @@ setDynamicParserResultNotifier(notifyAdapterChange);
 function registerBuiltInUIAdapters() {
   for (const adapter of [
     claudeLocalUIAdapter,
+    jcodeLocalUIAdapter,
     codexLocalUIAdapter,
     paperclipRunnerUIAdapter,
     cursorCloudUIAdapter,
