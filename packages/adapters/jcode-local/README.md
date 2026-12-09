@@ -1,31 +1,32 @@
 # Paperclip JCode adapter
 
-Native local adapter for the [JCode](https://github.com/1jehuang/jcode) Rust coding-agent CLI.
-
-The adapter is designed around JCode's scriptable `jcode run --ndjson` command. It must preserve the local Paperclip execution workspace as the source of truth across heartbeats; it must never rely on a git remote or push changes itself.
+Built-in adapter for the Rust-based [JCode](https://github.com/1jehuang/jcode) coding-agent CLI.
 
 ## Requirements
 
-- JCode installed and available as `jcode` on the runtime host.
-- A provider account configured in JCode on that same runtime host.
-- Paperclip's supported Node.js runtime.
+- JCode installed on the Paperclip execution host or selected execution target.
+- A provider authenticated on that same host with `jcode login`.
+- JCode available on the runtime user's PATH (or set `command` to its absolute path).
 
-## Intended configuration
+## Configuration
 
-- `command`: JCode executable, default `jcode`.
-- `cwd`: optional working-directory fallback; Paperclip's resolved workspace takes precedence.
-- `model`: optional JCode model override.
-- `provider`: optional JCode provider override.
-- `effort`: optional reasoning effort.
+- `command`: executable, defaults to `jcode`.
+- `cwd`: fallback working directory; Paperclip's resolved task workspace takes precedence.
+- `provider`: optional JCode provider ID.
+- `model`: optional model ID for the selected provider.
 - `promptTemplate`: optional Paperclip prompt template.
-- `extraArgs`: additional explicitly configured JCode arguments.
-- `env`: environment overrides.
-- `timeoutSec` / `graceSec`: execution limits.
+- `env`: optional process environment overrides. Credentials should be managed by JCode's own login/configuration, not embedded in prompts.
 
-Authentication is intentionally delegated to JCode's own login/configuration. Do not put provider credentials in prompts or command-line arguments.
+## Runtime
 
-## Runtime behavior
+Uses JCode's documented non-interactive wrapper command:
 
-The adapter uses JCode's non-interactive run mode, requests newline-delimited JSON for transcript parsing, and persists the JCode session identifier for subsequent Paperclip heartbeats. It does not launch the interactive TUI.
+```sh
+jcode --quiet --no-update --no-selfdev -C <workspace> [--provider <id>] [--model <id>] run --ndjson "<prompt>"
+```
 
-JCode is a separate runtime choice. Existing Paperclip adapters remain unchanged.
+The adapter parses NDJSON text/tool events, final response, provider/model metadata and token usage. It does not launch the interactive TUI.
+
+JCode's published wrapper guide documents a one-shot `run` command but does not document session resumption for that subcommand. The returned session ID is retained for traceability; Paperclip supplies its fresh-session handoff context on later heartbeats. Do not assume the JCode TUI's `--resume` flag applies to headless `run`.
+
+The adapter uses Paperclip's execution-target process runner and resolved workspace. It never configures a git remote or pushes changes.
