@@ -6,6 +6,8 @@ import { isAiKeyVerificationFailureCode } from "../services/ai-api-key-failures.
 import { validateAiApiKey } from "../services/ai-api-key-test.js";
 import type { AdapterEnvironmentTestResult } from "@paperclipai/shared";
 import { stampClaudeAgentIdHeader } from "./claude-agent-id-header.js";
+import { execute as jcodeExecute, testEnvironment as jcodeTestEnvironment } from "@paperclipai/adapter-jcode-local/server";
+import { agentConfigurationDoc as jcodeAgentConfigurationDoc, models as jcodeModels } from "@paperclipai/adapter-jcode-local";
 import {
   buildSandboxNpmInstallCommand,
   getAdapterSessionManagement,
@@ -285,6 +287,18 @@ const grokLoginCapability: AdapterLoginCapability = {
     const prompt = parseGrokDeviceLoginPrompt(output);
     return prompt ? { url: prompt.url, code: prompt.code } : null;
   },
+};
+
+const jcodeLocalAdapter: ServerAdapterModule = {
+  type: "jcode_local",
+  runtimeToolDelivery: "environment",
+  execute: jcodeExecute,
+  testEnvironment: jcodeTestEnvironment,
+  models: jcodeModels,
+  supportsLocalAgentJwt: true,
+  supportsInstructionsBundle: false,
+  requiresMaterializedRuntimeSkills: false,
+  agentConfigurationDoc: jcodeAgentConfigurationDoc,
 };
 
 const claudeLocalAdapter: ServerAdapterModule = {
@@ -1049,6 +1063,7 @@ const pausedOverrides = new Set<string>();
 function registerBuiltInAdapters() {
   for (const adapter of [
     acpxLocalAdapter,
+    jcodeLocalAdapter,
     claudeLocalAdapter,
     codexLocalAdapter,
     paperclipRunnerAdapter,
