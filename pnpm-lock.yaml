@@ -119,9 +119,6 @@ importers:
       '@paperclipai/adapter-jcode-local':
         specifier: workspace:*
         version: link:../packages/adapters/jcode-local
-      '@paperclipai/adapter-jcode-local':
-        specifier: workspace:*
-        version: link:../packages/adapters/jcode-local
       '@paperclipai/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
