@@ -12,7 +12,7 @@ export function parseJCodeStdoutLine(line: string, ts: string): TranscriptEntry[
     return text ? [{ kind: "assistant", ts, text }] : [];
   }
   if (type === "tool_start") {
-    return [{ kind: "tool_call", ts, name: typeof event.name === "string" ? event.name : "tool", input: event.input ?? {} }];
+    return [{ kind: "tool_call", ts, name: typeof event.name === "string" ? event.name : typeof event.tool_name === "string" ? event.tool_name : "tool", input: event.input ?? {} }];
   }
   if (type === "tool_done" || type === "tool_exec") {
     const output = event.output ?? event.result ?? event.text ?? "";
