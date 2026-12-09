@@ -1,40 +1,53 @@
 export type JCodeEvent = Record<string, unknown>;
-
-export function parseJCodeJsonl(output: string): {
+export interface JCodeRunResult {
   sessionId: string | null;
   summary: string | null;
   errorMessage: string | null;
+  provider: string | null;
+  model: string | null;
+  usage?: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
   events: JCodeEvent[];
-} {
+}
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function string(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+function number(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+export function parseJCodeJsonl(output: string): JCodeRunResult {
   const events: JCodeEvent[] = [];
-  let sessionId: string | null = null;
-  let summary: string | null = null;
-  let errorMessage: string | null = null;
-
+  let sessionId: string | null = null, summary: string | null = null, errorMessage: string | null = null;
+  let provider: string | null = null, model: string | null = null;
+  let usage: JCodeRunResult["usage"];
   for (const line of output.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    try {
-      const value: unknown = JSON.parse(trimmed);
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const event = value as JCodeEvent;
-      events.push(event);
-      const candidate = event.session_id ?? event.sessionId ?? event.id;
-      if (!sessionId && typeof candidate === "string" && candidate.trim()) sessionId = candidate.trim();
-      const text = event.text ?? event.content ?? event.message;
-      if (typeof text === "string" && text.trim()) summary = text.trim();
-      if (event.type === "error" || event.error === true) {
-        const detail = event.message ?? event.error_message ?? event.error;
-        if (typeof detail === "string" && detail.trim()) errorMessage = detail.trim();
+    let event: JCodeEvent;
+    try { event = object(JSON.parse(trimmed)); } catch { continue; }
+    events.push(event);
+    const type = string(event.type) ?? string(event.event) ?? "";
+    sessionId = sessionId ?? string(event.session_id) ?? string(event.sessionId);
+    provider = string(event.provider) ?? provider;
+    model = string(event.model) ?? model;
+    if (type === "text_delta" && typeof event.text === "string") summary = (summary ?? "") + event.text;
+    if (type === "text_replace" && typeof event.text === "string") summary = event.text;
+    if (type === "done" || type === "result") {
+      summary = string(event.text) ?? summary;
+      const rawUsage = object(event.usage);
+      const input = number(rawUsage.input_tokens) ?? number(rawUsage.inputTokens);
+      const outputTokens = number(rawUsage.output_tokens) ?? number(rawUsage.outputTokens);
+      const cached = number(rawUsage.cache_read_input_tokens) ?? number(rawUsage.cached_input_tokens);
+      if (input !== undefined || outputTokens !== undefined || cached !== undefined) {
+        usage = { inputTokens: input ?? 0, outputTokens: outputTokens ?? 0, ...(cached !== undefined ? { cachedInputTokens: cached } : {}) };
       }
-    } catch {
-      // Non-JSON lines are intentionally ignored by the structured parser;
-      // the raw stream is still retained in Paperclip's run logs.
+    }
+    if (type === "error") {
+      const err = object(event.error);
+      errorMessage = string(event.message) ?? string(err.message) ?? string(event.error) ?? "JCode reported an error.";
     }
   }
-  return { sessionId, summary, errorMessage, events };
-}
-
-export function isJCodeUnknownSessionError(output: string): boolean {
-  return /(?:unknown|missing|not found|does not exist).{0,40}session|session.{0,40}(?:unknown|missing|not found|does not exist)/i.test(output);
+  return { sessionId, summary, errorMessage, provider, model, usage, events };
 }
