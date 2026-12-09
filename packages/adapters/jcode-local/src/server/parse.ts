@@ -32,7 +32,7 @@ export function parseJCodeJsonl(output: string): JCodeRunResult {
     sessionId = sessionId ?? string(event.session_id) ?? string(event.sessionId);
     provider = string(event.provider) ?? provider;
     model = string(event.model) ?? model;
-    if (type === "text_delta" && typeof event.text === "string") summary = (summary ?? "") + event.text;
+    if (type === "text_delta") { const delta = string(event.text) ?? string(event.delta); if (delta) summary = (summary ?? "") + delta; }
     if (type === "text_replace" && typeof event.text === "string") summary = event.text;
     if (type === "done" || type === "result") {
       summary = string(event.text) ?? summary;
