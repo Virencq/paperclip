@@ -123,7 +123,8 @@
     "tar-stream": "3.2.0",
     "tldts": "7.4.10",
     "ws": "^8.22.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.6",
+    "@paperclipai/adapter-jcode-local": "workspace:*"
   },
   "bundleDependencies": [
     "@agentclientprotocol/claude-agent-acp",
