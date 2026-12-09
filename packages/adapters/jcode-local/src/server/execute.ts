@@ -1,4 +1,5 @@
 import type { AdapterExecutionContext, AdapterExecutionResult } from "@paperclipai/adapter-utils";
+import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import {
   asNumber, asString, parseObject, buildPaperclipEnv, renderTemplate,
   selectPaperclipPromptSections, selectInitialCommunicationGuidance, joinPromptSections,
@@ -81,10 +82,17 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     context,
   });
   ctx.onDispatch?.();
-  const proc = await runAdapterExecutionTargetProcess(runId, target, command, args, {
-    cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
-    onRuntimeProgress: ctx.onRuntimeProgress,
-  });
+  const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
+  let proc;
+  try {
+    proc = await runAdapterExecutionTargetProcess(runId, target, command, args, {
+      cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
+      onRuntimeProgress: ctx.onRuntimeProgress,
+      onProcessStopped: providerStop.beginInvocation(),
+    });
+  } finally {
+    await providerStop.collectBeforeRestore();
+  }
   const parsed = parseJCodeJsonl(proc.stdout);
   if (proc.timedOut) {
     return {
