@@ -71,14 +71,16 @@ export function readPluginsUnder(parentDir) {
 export function linkSdkInto(packageDir) {
   const scopeDir = join(packageDir, "node_modules", "@paperclipai");
   const linkTarget = join(scopeDir, "plugin-sdk");
-  const relativeSdkDir = relative(scopeDir, sdkDir);
+  // Windows junctions work without Developer Mode and require an absolute target.
+  const windows = process.platform === "win32";
+  const sdkTarget = windows ? sdkDir : relative(scopeDir, sdkDir);
 
   mkdirSync(scopeDir, { recursive: true });
 
   try {
     const stat = lstatSync(linkTarget);
     if (stat.isSymbolicLink()) {
-      if (readlinkSync(linkTarget) === relativeSdkDir) {
+      if (relative(resolve(scopeDir, readlinkSync(linkTarget)), sdkDir) === "") {
         // Already linked to the in-repo SDK; nothing to do.
         return false;
       }
@@ -93,6 +95,6 @@ export function linkSdkInto(packageDir) {
     if (error?.code !== "ENOENT") throw error;
   }
 
-  symlinkSync(relativeSdkDir, linkTarget, "dir");
+  symlinkSync(sdkTarget, linkTarget, windows ? "junction" : "dir");
   return true;
 }
